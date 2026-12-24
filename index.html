@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>My Page</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; }
+    body { font-family: system-ui, sans-serif; line-height: 1.6; color: #1c1c1c; background: #fafafa; }
+    header, main, footer { max-width: 800px; margin: 0 auto; padding: 24px; }
+    header { padding-top: 80px; }
+    h1 { font-size: 2.5rem; line-height: 1.2; margin-bottom: 12px; }
+    h2 { margin-bottom: 8px; }
+    section { padding: 24px 0; border-top: 1px solid #ddd; }
+    button { margin-top: 20px; padding: 12px 24px; font-size: 1rem; color: #fff; background: #1c1c1c; border: 0; border-radius: 8px; cursor: pointer; }
+    button:hover { background: #444; }
+    footer { color: #666; font-size: .9rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Hello, world</h1>
+    <p>This is my page. Change this text to anything you like.</p>
+    <button id="btn">Click me</button>
+  </header>
+
+  <main>
+    <section>
+      <h2>About</h2>
+      <p>Write something about yourself or your project here.</p>
+    </section>
+    <section>
+      <h2>Contact</h2>
+      <p><a href="mailto:you@example.com">you@example.com</a></p>
+    </section>
+  </main>
+
+  <footer>© 2026 My Page</footer>
+
+  <script>
+    let clicks = 0;
+    const btn = document.getElementById("btn");
+    btn.addEventListener("click", () => {
+      clicks++;
+      btn.textContent = `Clicked ${clicks}`;
+    });
+  </script>
+</body>
+</html>
