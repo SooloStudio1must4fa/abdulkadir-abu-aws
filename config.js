@@ -3,4 +3,5 @@
 const CONFIG = {
   cloudName: "yg14hgi7",
   uploadPreset: "hadiye",  // اسم الـ preset اللي نوعه Unsigned
+  lockName: "site-lock", // إذا نسيت كلمة السر، غيّر هالاسم (مثلاً "site-lock-2") وبتحط وحدة جديدة
 };

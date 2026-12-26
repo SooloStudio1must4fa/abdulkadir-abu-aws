@@ -31,12 +31,42 @@ function demoStore(mode, action) {
   });
 }
 
+/* ---------- التشفير: الرسالة ورابط الفيديو ما بينقرأوا بدون كلمة السر ---------- */
+let secretKey = null;
+const toBase64 = (bytes) => {
+  let text = "";
+  new Uint8Array(bytes).forEach((b) => (text += String.fromCharCode(b)));
+  return btoa(text);
+};
+const fromBase64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+
+async function deriveKey(password, salt) {
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey(
+    { name: "PBKDF2", salt, iterations: 310000, hash: "SHA-256" },
+    base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]
+  );
+}
+
+async function encrypt(key, value) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(JSON.stringify(value)));
+  return { iv: toBase64(iv), data: toBase64(data) };
+}
+
+// بترمي خطأ إذا كلمة السر غلط
+async function decrypt(key, box) {
+  const data = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromBase64(box.iv) }, key, fromBase64(box.data));
+  return JSON.parse(new TextDecoder().decode(data));
+}
+
 /* ---------- الرفع على Cloudinary ---------- */
-function upload(file, type, onProgress) {
+function upload(file, type, onProgress, publicId) {
   return new Promise((resolve, reject) => {
     const data = new FormData();
     data.append("file", file);
     data.append("upload_preset", CONFIG.uploadPreset);
+    if (publicId) data.append("public_id", publicId);
 
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `https://api.cloudinary.com/v1_1/${CONFIG.cloudName}/${type}/upload`);
@@ -62,7 +92,8 @@ async function createGift(message, file) {
   }
 
   const video = await upload(file, "video", (p) => ($("progress").value = p));
-  const json = new Blob([JSON.stringify({ message, video: video.secure_url })], { type: "application/json" });
+  const box = await encrypt(secretKey, { message, video: video.secure_url });
+  const json = new Blob([JSON.stringify(box)], { type: "application/json" });
   const gift = await upload(new File([json], "gift.json"), "raw");
   return gift.public_id;
 }
@@ -77,7 +108,8 @@ async function loadGift(id) {
   if (!isConfigured || !/^[\w\-./]+$/.test(id) || id.includes("..")) throw new Error("bad id");
   const res = await fetch(`https://res.cloudinary.com/${CONFIG.cloudName}/raw/upload/${id}`);
   if (!res.ok) throw new Error("missing");
-  const gift = await res.json();
+  let gift = await res.json();
+  if (gift.iv) gift = await decrypt(secretKey, gift);
   // ما منقبل فيديو إلا من حسابك
   if (!gift.video.startsWith(`https://res.cloudinary.com/${CONFIG.cloudName}/`)) throw new Error("bad video");
   return gift;
@@ -212,13 +244,109 @@ $("open-gift").addEventListener("click", () => {
 setupCreator();
 setupButtons();
 
-const giftId = new URLSearchParams(location.search).get("g");
-const saved = getSaved();
-if (giftId) {
-  showGift(giftId, giftId === saved);
-} else if (saved) {
-  history.replaceState(null, "", giftUrl(saved));
-  showGift(saved, true);
-} else {
-  $("create").hidden = false;
+function route() {
+  const giftId = new URLSearchParams(location.search).get("g");
+  const saved = getSaved();
+  if (giftId) {
+    showGift(giftId, giftId === saved);
+  } else if (saved) {
+    history.replaceState(null, "", giftUrl(saved));
+    showGift(saved, true);
+  } else {
+    $("create").hidden = false;
+  }
 }
+
+/* ---------- قفل الموقع: كلمة سر وحدة محفوظة على الإنترنت ---------- */
+async function fetchLock(url) {
+  const res = await fetch(url, { cache: "no-store" });
+  if (res.status === 404) return null; // لسا ما حدا حط كلمة سر
+  if (!res.ok) throw new Error("رمز الخطأ " + res.status);
+  return res.json();
+}
+
+function loadLock() {
+  if (!isConfigured) return demoStore("readonly", (s) => s.get("lock"));
+  // رقم متغير بالرابط، لأنه Cloudinary بيخزّن جواب "مو موجود" بالكاش
+  const version = "v" + Math.floor(Date.now() / 1000);
+  return fetchLock(`https://res.cloudinary.com/${CONFIG.cloudName}/raw/upload/${version}/${CONFIG.lockName}.json`);
+}
+
+// بترجع القفل القديم إذا في حدا سبق وحط كلمة سر، وإلا null
+async function saveLock(lock) {
+  if (!isConfigured) {
+    await demoStore("readwrite", (s) => s.put(lock, "lock"));
+    return null;
+  }
+  const file = new File([JSON.stringify(lock)], "lock.json", { type: "application/json" });
+  const result = await upload(file, "raw", null, CONFIG.lockName + ".json");
+  return result.existing ? fetchLock(result.secure_url) : null;
+}
+
+async function setupLock() {
+  let lock;
+  $("lock").hidden = false;
+
+  function render() {
+    $("lock-title").textContent = lock ? "الموقع مقفول 🔒" : "حط كلمة سر 🔐";
+    $("lock-hint").textContent = lock ? "دخّل كلمة السر لتفوت" : "أي حدا بده يفوت الموقع رح تنطلب منه";
+    $("lock-submit").textContent = lock ? "فوت ❤️" : "حفظ كلمة السر";
+    $("confirm-box").hidden = Boolean(lock);
+  }
+
+  try {
+    lock = await loadLock();
+  } catch {
+    $("lock-form").hidden = true;
+    $("lock-title").textContent = "ما قدرنا نفتح الموقع 💔";
+    $("lock-hint").textContent = "تأكد من الإنترنت وحدّث الصفحة.";
+    return;
+  }
+  render();
+
+  $("lock-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const password = $("password").value;
+    const status = $("lock-status");
+    if (!lock && password !== $("password2").value) {
+      status.textContent = "الكلمتين مو متل بعض";
+      return;
+    }
+    $("lock-submit").disabled = true;
+    status.textContent = "لحظة…";
+    try {
+      if (lock) {
+        const key = await deriveKey(password, fromBase64(lock.salt));
+        try {
+          await decrypt(key, lock.check);
+        } catch {
+          status.textContent = "كلمة السر غلط 💔";
+          return;
+        }
+        secretKey = key;
+      } else {
+        const salt = crypto.getRandomValues(new Uint8Array(16));
+        const key = await deriveKey(password, salt);
+        const older = await saveLock({ salt: toBase64(salt), check: await encrypt(key, "ok") });
+        if (older) {
+          lock = older;
+          render();
+          $("password").value = "";
+          status.textContent = "في كلمة سر محطوطة من قبل، دخّلها.";
+          return;
+        }
+        secretKey = key;
+      }
+      $("lock-form").reset();
+      status.textContent = "";
+      $("lock").hidden = true;
+      route();
+    } catch (err) {
+      status.textContent = "ما زبط: " + err.message;
+    } finally {
+      $("lock-submit").disabled = false;
+    }
+  });
+}
+
+setupLock();

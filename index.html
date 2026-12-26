@@ -12,13 +12,27 @@
 <body>
   <div id="hearts" aria-hidden="true"></div>
 
-  <button type="button" id="delete" hidden>امسح</button>
-
   <main>
     <header>
-      <h1 class="names" dir="ltr" lang="ko">에이 <span class="beat">❤️</span> 더블유</h1>
+      <h1 class="names" dir="ltr" lang="ko">에이 <span class="heart"><button type="button" id="delete" lang="ar" hidden>امسح</button><span class="beat">❤️</span></span> 더블유</h1>
       <p class="date" dir="ltr">03 / 11 / 2026</p>
     </header>
+
+    <!-- قفل الموقع -->
+    <section id="lock" class="card" hidden>
+      <h2 id="lock-title"></h2>
+      <p id="lock-hint" class="hint"></p>
+      <form id="lock-form">
+        <label for="password">كلمة السر</label>
+        <input type="password" id="password" minlength="4" required>
+        <div id="confirm-box">
+          <label for="password2">عيدها مرة تانية</label>
+          <input type="password" id="password2" minlength="4">
+        </div>
+        <button type="submit" id="lock-submit"></button>
+        <p id="lock-status" class="status" role="status"></p>
+      </form>
+    </section>
 
     <!-- صفحة الشب: بيكتب وبيرفع الفيديو -->
     <section id="create" class="card" hidden>
