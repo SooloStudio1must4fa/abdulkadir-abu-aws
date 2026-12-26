@@ -165,6 +165,7 @@ function setupCreator() {
 
     try {
       const id = await createGift(message, file);
+      await publish(id);
       setSaved(id);
       history.replaceState(null, "", giftUrl(id));
       $("form").reset();
@@ -192,7 +193,7 @@ function resetDelete() {
 }
 
 function setupButtons() {
-  $("delete").addEventListener("click", () => {
+  $("delete").addEventListener("click", async () => {
     clicks++;
     clearTimeout(clickTimer);
     if (clicks < 3) {
@@ -201,13 +202,18 @@ function setupButtons() {
     }
     resetDelete();
     if (!confirm("هل تريد حذف الموقع؟")) return;
+    try {
+      await publish(null); // بتنمسح من الموقع لكل الأجهزة
+    } catch (err) {
+      alert("ما زبط المسح: " + err.message);
+      return;
+    }
     setSaved(null);
-    history.replaceState(null, "", giftUrl(null));
     $("gift-video").pause();
     $("gift-video").removeAttribute("src");
     $("gift-message").textContent = "";
     $("delete").hidden = $("gift").hidden = $("error").hidden = true;
-    $("create").hidden = false;
+    showCreate();
   });
 }
 
@@ -230,6 +236,7 @@ async function showGift(id, owner) {
     $("gift-video").src = gift.video;
     $("counter").textContent = daysText();
     $(owner ? "gift" : "envelope").hidden = false;
+    return true;
   } catch {
     $("error").textContent = "ما لقينا الهدية 💔 تأكدي إن الرابط كامل.";
     $("error").hidden = false;
@@ -244,17 +251,43 @@ $("open-gift").addEventListener("click", () => {
 setupCreator();
 setupButtons();
 
-function route() {
-  const giftId = new URLSearchParams(location.search).get("g");
-  const saved = getSaved();
-  if (giftId) {
-    showGift(giftId, giftId === saved);
-  } else if (saved) {
-    history.replaceState(null, "", giftUrl(saved));
-    showGift(saved, true);
-  } else {
-    $("create").hidden = false;
+function showCreate() {
+  history.replaceState(null, "", giftUrl(null));
+  $("create").hidden = false;
+}
+
+async function route() {
+  let latest;
+  try {
+    latest = await latestSlot();
+  } catch {
+    $("error").textContent = "ما قدرنا نفتح الموقع 💔 تأكد من الإنترنت وحدّث الصفحة.";
+    $("error").hidden = false;
+    return;
   }
+
+  // في سجل على الإنترنت: أي متصفح بيروح على آخر هدية
+  if (latest.value) {
+    const { id } = latest.value;
+    if (!id) {
+      setSaved(null);
+      showCreate();
+      return;
+    }
+    history.replaceState(null, "", giftUrl(id));
+    await showGift(id, id === getSaved());
+    return;
+  }
+
+  // هدية محفوظة من قبل ما يصير في سجل: منسجلها أول ما تنفتح
+  const saved = getSaved();
+  const id = new URLSearchParams(location.search).get("g") || saved;
+  if (!id) {
+    showCreate();
+    return;
+  }
+  history.replaceState(null, "", giftUrl(id));
+  if (await showGift(id, id === saved)) publish(id).catch(() => {});
 }
 
 /* ---------- قفل الموقع: كلمة سر وحدة محفوظة على الإنترنت ---------- */
@@ -265,22 +298,40 @@ async function fetchLock(url) {
   return res.json();
 }
 
-function loadLock() {
-  if (!isConfigured) return demoStore("readonly", (s) => s.get("lock"));
+// ملفات صغيرة على الإنترنت بتنكتب مرة وحدة وما بتتغير (القفل، وسجل الهدايا)
+async function readOnce(name) {
+  if (!isConfigured) return (await demoStore("readonly", (s) => s.get(name))) || null;
   // رقم متغير بالرابط، لأنه Cloudinary بيخزّن جواب "مو موجود" بالكاش
   const version = "v" + Math.floor(Date.now() / 1000);
-  return fetchLock(`https://res.cloudinary.com/${CONFIG.cloudName}/raw/upload/${version}/${CONFIG.lockName}.json`);
+  return fetchLock(`https://res.cloudinary.com/${CONFIG.cloudName}/raw/upload/${version}/${name}.json`);
 }
 
-// بترجع القفل القديم إذا في حدا سبق وحط كلمة سر، وإلا null
-async function saveLock(lock) {
+// بترجع المحتوى القديم إذا الاسم محجوز من قبل، وإلا null
+async function createOnce(name, value) {
   if (!isConfigured) {
-    await demoStore("readwrite", (s) => s.put(lock, "lock"));
-    return null;
+    const older = await readOnce(name);
+    if (!older) await demoStore("readwrite", (s) => s.put(value, name));
+    return older;
   }
-  const file = new File([JSON.stringify(lock)], "lock.json", { type: "application/json" });
-  const result = await upload(file, "raw", null, CONFIG.lockName + ".json");
+  const file = new File([JSON.stringify(value)], "data.json", { type: "application/json" });
+  const result = await upload(file, "raw", null, name + ".json");
   return result.existing ? fetchLock(result.secure_url) : null;
+}
+
+/* ---------- آخر هدية: سجل مرقّم 1، 2، 3... وآخر رقم هو المعتمد ---------- */
+const slotName = (n) => `${CONFIG.lockName}-gift-${n}`;
+
+async function latestSlot() {
+  let n = 0;
+  let value = null;
+  for (let next; (next = await readOnce(slotName(n + 1))); n++) value = next;
+  return { n, value };
+}
+
+// id = null معناها انمسحت
+async function publish(id) {
+  let { n } = await latestSlot();
+  while (await createOnce(slotName(++n), { id })) {}
 }
 
 async function setupLock() {
@@ -295,7 +346,7 @@ async function setupLock() {
   }
 
   try {
-    lock = await loadLock();
+    lock = await readOnce(CONFIG.lockName);
   } catch {
     $("lock-form").hidden = true;
     $("lock-title").textContent = "ما قدرنا نفتح الموقع 💔";
@@ -327,7 +378,7 @@ async function setupLock() {
       } else {
         const salt = crypto.getRandomValues(new Uint8Array(16));
         const key = await deriveKey(password, salt);
-        const older = await saveLock({ salt: toBase64(salt), check: await encrypt(key, "ok") });
+        const older = await createOnce(CONFIG.lockName, { salt: toBase64(salt), check: await encrypt(key, "ok") });
         if (older) {
           lock = older;
           render();
